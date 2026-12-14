@@ -3,6 +3,7 @@
 import shutil
 import sys
 from pathlib import Path
+
 from playwright.sync_api import sync_playwright
 
 out = Path("data/screens")
@@ -24,6 +25,14 @@ with sync_playwright() as pw:
         page.wait_for_timeout(5200)
         print(errors, page.locator("h1").inner_text())
         assert page.locator("[name=origin]").count()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.locator(".paths button").nth(1).click(timeout=4000)
+        assert (
+            page.locator(".paths button").nth(1).get_attribute("aria-pressed") == "true"
+        )
+        for layer in ("rules", "surface", ""):
+            page.get_by_label("Слой маршрута").select_option(layer)
+        page.locator(".paths button").first.click()
         page.screenshot(path=str(out / f"{width}-booking.png"))
         with page.expect_response("**/api/requests", timeout=6000) as response:
             page.get_by_text("Создать заявку", exact=True).click(timeout=5000)

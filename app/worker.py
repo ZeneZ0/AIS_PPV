@@ -12,6 +12,31 @@ ROOT = geo.ROOT / "data" / "experiments"
 
 
 def once():
+    # One service per database. PostgreSQL releases this session lock on crash.
+    with connect() as guard:
+        guard.autocommit = True
+        if not guard.execute(
+            "select pg_try_advisory_lock(171449,3) as acquired"
+        ).fetchone()["acquired"]:
+            return False
+        with guard.transaction():
+            reason = "Исполнитель прерван. Повторите серию."
+            guard.execute(
+                "update attempt set state='error',error=%s where state='running'",
+                (reason,),
+            )
+            guard.execute("update run set state='error' where state='running'")
+            guard.execute(
+                "update experiment set state='error',error=%s where state='running'",
+                (reason,),
+            )
+            guard.execute(
+                "update experiment set state='cancelled' where state='cancel'"
+            )
+        return process()
+
+
+def process():
     with connect() as c:
         exp = c.execute(
             "select * from experiment where state='queued' order by id limit 1 for update skip locked"
@@ -38,7 +63,7 @@ def once():
                 "select count(*)+1 n from attempt where run_id=%s", (rid,)
             ).fetchone()["n"]
             aid = c.execute(
-                "insert into attempt(run_id,number,state,version) values (%s,%s,'running','darp-1') returning id",
+                "insert into attempt(run_id,number,state,version) values (%s,%s,'running','darp-3') returning id",
                 (rid, n),
             ).fetchone()["id"]
             c.execute("update run set state='running' where id=%s", (rid,))

@@ -11,7 +11,9 @@ from .geo import network, read, verify
 
 
 def connect():
-    return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
+    return psycopg.connect(
+        os.environ["DATABASE_URL"], row_factory=dict_row, connect_timeout=4
+    )
 
 
 def password(p, salt):

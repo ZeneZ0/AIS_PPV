@@ -67,6 +67,16 @@ app = FastAPI(title="АИС ППВ", version="1.0", lifespan=lifespan)
 app.include_router(auth.router)
 
 
+@app.exception_handler(psycopg.OperationalError)
+async def unavailable(req, e):
+    return JSONResponse(
+        {
+            "detail": "База данных недоступна. Повторите попытку после восстановления связи."
+        },
+        503,
+    )
+
+
 @app.exception_handler(H)
 async def error(req: Request, e):
     if e.status_code >= 400:
@@ -352,6 +362,20 @@ def settings(x: Params, u=admin):
     def update(c, i, t):
         p = x.model_dump()
         validate(p)
+        if p.get("closure") != i["params"].get("closure", "") or any(
+            p.get(k) != i["params"].get(k)
+            for k in (
+                "surface",
+                *roadmodel.ALPHA,
+                "unknownSpeed",
+                "roughCost",
+                "validUntil",
+            )
+        ):
+            if c.execute(
+                "select 1 from request where status='onboard' limit 1"
+            ).fetchone():
+                raise H(409, "Измените дорожные параметры после высадки пассажиров")
         if p["closure"]:
             from datetime import date
 

@@ -304,3 +304,32 @@ def test_second_network(headers):
         ).is_success
     assert post(a, "networks/baley5").is_success and len(state(a)["stops"]) == 5
     assert post(a, "networks/baley").is_success and len(state(a)["stops"]) == 21
+
+
+def test_paths_and_dispatcher_booking(headers):
+    h = headers["dispatcher"]
+    args = dict(a="2124712609", b="11492443732")
+    paths = c.get("/api/alternatives", params=args, headers=h).json()
+    assert len(paths) > 1 and paths[0]["cost"] <= paths[1]["cost"]
+    assert (
+        c.get(
+            "/api/alternatives", params=dict(args, b="invalid"), headers=h
+        ).status_code
+        == 422
+    )
+    assert ride(h, owner="driver").status_code == 422
+    r = ride(h, owner="passenger")
+    assert r.status_code == 201
+    assert post(h, f"requests/{r.json()['id']}/cancel").is_success
+
+
+def test_interrupted_series(headers):
+    h = headers["dispatcher"]
+    eid = post(h, "experiments", methods=["pool"], minutes=6, people=5).json()["id"]
+    with connect() as db:
+        db.execute("update experiment set state='running' where id=%s", (eid,))
+    assert not once()
+    assert (
+        c.get(f"/api/experiments/{eid}", headers=h).json()["experiment"]["state"]
+        == "error"
+    )

@@ -4,6 +4,8 @@ import time
 from itertools import permutations
 
 from .economy import cost, objective, validate
+from .roads import leg as road_leg
+from .roads import weighted
 
 
 class Invalid(ValueError):
@@ -22,10 +24,6 @@ def positions(route, rid, fixed):
             yield i, j, a[:j] + [(rid, "out")] + a[j:]
 
 
-from .roads import leg as road_leg
-from .roads import weighted
-
-
 def simulate(v, route, rs, m, p, now):
     if route and not v["available"]:
         raise Invalid("ТС недоступно")
@@ -39,6 +37,7 @@ def simulate(v, route, rs, m, p, now):
     load = v["load"]
     t = max(now, v.get("start", now))
     start = t
+    reserves = {}
     picked = {
         k: r["picked"]
         for k, r in rs.items()
@@ -58,6 +57,12 @@ def simulate(v, route, rs, m, p, now):
         if not leg:
             raise Invalid("Нет дорожного пути")
         metres, sec = leg[:2]
+        # Reserve only for multi-leg rides, without changing direct times,
+        # ETA, costs or measured outcomes. Direct departures use live phases.
+        if len(leg) > 5:
+            for rider in picked:
+                count, margin = reserves.get(rider, (0, 0))
+                reserves[rider] = (count + 1, margin + leg[5])
         t += sec
         length += metres
         billable += weighted(leg)
@@ -84,7 +89,11 @@ def simulate(v, route, rs, m, p, now):
             if not direct:
                 raise Invalid("Нет прямого пути")
             d = max(0, t - picked.pop(k) - direct[1])
-            if d > min(p["extra"], p["rho"] * direct[1]) + 1e-6:
+            count, margin = reserves.get(k, (0, 0))
+            if (
+                d + (margin if count > 1 else 0)
+                > min(p["extra"], p["rho"] * direct[1]) + 1e-6
+            ):
                 raise Invalid("Превышен объезд")
             delay += d * n / 60
             load -= n

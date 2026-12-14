@@ -38,11 +38,16 @@ function Booking({ s, act, done }: Props & { done: () => void }) {
     [b, B] = useState(""),
     [field, F] = useState(0),
     [kind, K] = useState("now");
+  const key = useRef(crypto.randomUUID());
+  if (!s.stops || Object.keys(s.stops).length < 2)
+    return (
+      <p role="alert">Недостаточно остановок. Обратитесь к администратору.</p>
+    );
   const passengers = (s.users ?? []).filter(
     (u) => u.active && u.role === "passenger",
   );
   const missing = s.role === "dispatcher" && passengers.length === 0;
-  const key = useRef(crypto.randomUUID());
+
   const pick = (k: string) => {
     if (!field) {
       A(k);

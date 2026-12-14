@@ -17,6 +17,7 @@ PROFILES = {
     "Легковой": (1.8, 1.6, 1.8, 4.5),
     "Минивэн": (2.6, 2, 1.95, 5),
     "Микроавтобус": (4.5, 2.8, 2.2, 7),
+    "Автобус": (10, 3.2, 2.5, 9),
 }
 LIMITS = ("maxweight", "maxheight", "maxwidth", "maxlength")
 
@@ -219,7 +220,25 @@ def paths(g, x, y):
             g, x, y, weight=lambda a, b, d: d["sec"] * (2 if b in main else 1)
         )
         if tuple(p) not in seen:
+            seen.add(tuple(p))
             yield p
+        # A high-cost detour can survive the overlap penalty. Try a bounded
+        # set of single-edge exclusions, never invent a second route.
+        if len(seen) == 1:
+            for a, b in list(zip(p, p[1:]))[:8]:
+                if g.out_degree(a) < 2:
+                    continue
+                try:
+                    other = nx.shortest_path(
+                        g,
+                        x,
+                        y,
+                        weight=lambda u, v, d: None if (u, v) == (a, b) else d["sec"],
+                    )
+                except nx.NetworkXNoPath:
+                    continue
+                yield other
+                break
 
 
 @lru_cache(maxsize=12)
@@ -235,7 +254,13 @@ def alternative(config, a, b):
         return []
     x, y = s[a]["edge"], s[b]["edge"]
     if x == y and s[a]["offset"] >= s[b]["offset"]:
-        return []
+        if x not in g:
+            return []
+        # A distinct sink forces a legal return via incoming turns.
+        loop = g.copy()
+        for k, d in g.pred[x].items():
+            loop.add_edge(k, "sink", **d)
+        return [describe(g, s, xy, a, b, p[:-1] + [x]) for p in paths(loop, x, "sink")]
     return [describe(g, s, xy, a, b, p) for p in paths(g, x, y)]
 
 

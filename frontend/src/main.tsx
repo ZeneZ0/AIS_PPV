@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { Component, type ReactNode, useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   MapPin,
@@ -403,15 +403,17 @@ function App() {
           </div>
         )}
         <div key={page} className="content">
-          {["home", "rides", "new"].includes(page) ? (
-            <Operations {...{ s, act, page, go }} />
-          ) : page === "drive" ? (
-            <Driver {...{ s, act }} />
-          ) : ["lab", "report"].includes(page) ? (
-            <Research {...{ s, act, page }} />
-          ) : (
-            <Admin {...{ s, act, page }} />
-          )}
+          <SectionBoundary>
+            {["home", "rides", "new"].includes(page) ? (
+              <Operations {...{ s, act, page, go }} />
+            ) : page === "drive" ? (
+              <Driver {...{ s, act }} />
+            ) : ["lab", "report"].includes(page) ? (
+              <Research {...{ s, act, page }} />
+            ) : (
+              <Admin {...{ s, act, page }} />
+            )}
+          </SectionBoundary>
         </div>
       </main>
       {toast && (
@@ -429,6 +431,27 @@ function App() {
       )}
     </div>
   );
+}
+class SectionBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? (
+      <section role="alert" className="panel stack">
+        <h2>Раздел не открылся</h2>
+        <p>
+          Проверьте связь. Перед повторной отправкой проверьте список заявок.
+        </p>
+        <button onClick={() => this.setState({ failed: false })}>
+          Открыть заново
+        </button>
+      </section>
+    ) : (
+      this.props.children
+    );
+  }
 }
 createRoot(document.getElementById("root")!).render(<App />);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
