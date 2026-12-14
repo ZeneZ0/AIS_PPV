@@ -110,7 +110,13 @@ def signal_wait(sim, edges, offset, t):
                 remaining = sim.trafficlight.getNextSwitch(tls) - t - eta
                 for _ in range(2 * len(phases) + 1):
                     if remaining > 4 and phases[i].state[idx] in "gG":
-                        return max(0, remaining - phases[i].duration)
+                        delay = max(0, remaining - phases[i].duration)
+                        # Acceleration after a full stop (SUMO passenger accel 2.6 m/s²).
+                        return (
+                            delay + min(13.89, sim.lane.getMaxSpeed(lane)) / (2 * 2.6)
+                            if delay
+                            else 0
+                        )
                     i = (i + 1) % len(phases)
                     remaining += phases[i].duration
                 return 0
