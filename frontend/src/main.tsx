@@ -252,7 +252,11 @@ function App() {
       }
       S(x);
       O(false);
-      P((p) => (menus[x.role].includes(p) ? p : menus[x.role][0]));
+      P((p) =>
+        menus[x.role].includes(p) || (x.role === "dispatcher" && p === "new")
+          ? p
+          : menus[x.role][0],
+      );
     } catch (e: any) {
       O(true);
       if (!s) note(e.message);

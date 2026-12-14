@@ -38,6 +38,10 @@ function Booking({ s, act, done }: Props & { done: () => void }) {
     [b, B] = useState(""),
     [field, F] = useState(0),
     [kind, K] = useState("now");
+  const passengers = (s.users ?? []).filter(
+    (u) => u.active && u.role === "passenger",
+  );
+  const missing = s.role === "dispatcher" && passengers.length === 0;
   const key = useRef(crypto.randomUUID());
   const pick = (k: string) => {
     if (!field) {
@@ -65,12 +69,11 @@ function Booking({ s, act, done }: Props & { done: () => void }) {
         {s.role === "dispatcher" && (
           <label>
             Пассажир
-            <select name="owner">
-              {s.users
-                .filter((u) => u.active)
-                .map((u) => (
-                  <option key={u.login}>{u.login}</option>
-                ))}
+            <select name="owner" required disabled={missing}>
+              {missing && <option value="">Нет активных пассажиров</option>}
+              {passengers.map((u) => (
+                <option key={u.login}>{u.login}</option>
+              ))}
             </select>
           </label>
         )}
@@ -174,7 +177,17 @@ function Booking({ s, act, done }: Props & { done: () => void }) {
             </label>
           </div>
         )}
-        <button className="primary" disabled={!a || !b || a === b}>
+        <button
+          className="primary"
+          disabled={
+            missing ||
+            !a ||
+            !b ||
+            a === b ||
+            !s.stops[a]?.active ||
+            !s.stops[b]?.active
+          }
+        >
           <Plus />
           Создать заявку
         </button>

@@ -86,6 +86,37 @@ def vehicles(cfg):
     ]
 
 
+def signal_wait(sim, edges, offset, t):
+    """Estimate first signal delay for the static SUMO program, before boarding."""
+    eta = 3.0  # acceleration from rest
+    for a, b in zip(edges, edges[1:]):
+        lane = a + "_0"
+        eta += (sim.lane.getLength(lane) - offset) / min(
+            13.89, sim.lane.getMaxSpeed(lane)
+        )
+        offset = 0
+        for tls in sim.trafficlight.getIDList():
+            for idx, links in enumerate(sim.trafficlight.getControlledLinks(tls)):
+                if not any(
+                    x[0].startswith(a + "_") and x[1].startswith(b + "_") for x in links
+                ):
+                    continue
+                phases = next(
+                    l.phases
+                    for l in sim.trafficlight.getAllProgramLogics(tls)
+                    if l.programID == sim.trafficlight.getProgram(tls)
+                )
+                i = sim.trafficlight.getPhase(tls)
+                remaining = sim.trafficlight.getNextSwitch(tls) - t - eta
+                for _ in range(2 * len(phases) + 1):
+                    if remaining > 0 and phases[i].state[idx] in "gG":
+                        return max(0, remaining - phases[i].duration)
+                    i = (i + 1) % len(phases)
+                    remaining += phases[i].duration
+                return 0
+    return 0
+
+
 def routes(sim, stops, ids):
     # Same directed SUMO paths for baseline and dispatch. Distances adjusted for stop positions.
     m = {k: {} for k in ids}
@@ -360,6 +391,16 @@ def run(cfg, seed, out, cancel=lambda: False):
                     dest = loop[v["line"]]
                 else:
                     while v["route"]:
+                        # Release existing riders at this stop before admitting new ones.
+                        for j, (rid, event) in enumerate(v["route"]):
+                            rr = rs[rid]
+                            if (
+                                rr["origin"] if event == "in" else rr["destination"]
+                            ) != pos:
+                                break
+                            if event == "out" and rr["status"] == "onboard":
+                                v["route"].insert(0, v["route"].pop(j))
+                                break
                         k, kind = v["route"][0]
                         r = rs[k]
                         dest = r["origin" if kind == "in" else "destination"]
@@ -371,6 +412,15 @@ def run(cfg, seed, out, cancel=lambda: False):
                                 r.update(status="missed")
                                 v["route"].remove((k, "out"))
                                 continue
+                            # Hold an empty vehicle before boarding if red would consume
+                            # the entire ride allowance. Waiting still counts towards SLA.
+                            if not v["load"] and t - r["ready"] < p["wait"]:
+                                edges = m[pos][r["destination"]][2]
+                                if signal_wait(
+                                    sim, edges, stops[pos]["offset"], t
+                                ) > min(p["extra"], p["rho"] * r["direct"]):
+                                    v["route"].insert(0, (k, kind))
+                                    break
                             r.update(status="onboard", picked=t)
                             v["load"] += 1
                         else:
@@ -379,7 +429,7 @@ def run(cfg, seed, out, cancel=lambda: False):
                         if not 0 <= v["load"] <= v["capacity"]:
                             raise RuntimeError("Нарушена вместимость")
                         log.append([t, i, kind, k])
-                    if not v["route"]:
+                    if not v["route"] or dest == pos:
                         continue
                 if t >= h:
                     continue
