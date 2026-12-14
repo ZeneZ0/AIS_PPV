@@ -17,6 +17,16 @@ import {
 } from "./lib";
 import { MapView } from "./Map";
 const labels: Obj = {
+  asphalt: "Асфальт",
+  concrete: "Бетон",
+  paving_stones: "Брусчатка",
+  gravel: "Гравий",
+  fine_gravel: "Мелкий гравий",
+  compacted: "Уплотнённый грунт",
+  ground: "Грунт",
+  sand: "Песок",
+  unknownSpeed: "Нет данных",
+  roughCost: "Расходы на рыхлом покрытии, ×",
   km: "₽ за км",
   hour: "₽ за час",
   fee: "Активация, ₽",
@@ -54,6 +64,65 @@ export function Settings({ s, act }: { s: Obj; act?: Props["act"] }) {
       <div className="stack">
         <h3>Ограничения</h3>
         {numbers(["wait", "extra", "rho", "batch"], s.params)}
+        <label>
+          Дорожное покрытие
+          <select name="surface" defaultValue={s.params.surface ?? 0}>
+            <option value="0">Без поправки</option>
+            <option value="1">Учесть в скорости и расходах</option>
+          </select>
+        </label>
+        {act && (
+          <details>
+            <summary>Учебные коэффициенты и ограничения</summary>
+            <p>
+              Множители скорости от 0 (не включая) до 1. Множитель расходов от 1
+              до 5. Значения модельные.
+            </p>
+            {numbers(
+              [
+                "asphalt",
+                "concrete",
+                "paving_stones",
+                "gravel",
+                "fine_gravel",
+                "compacted",
+                "ground",
+                "sand",
+                "unknownSpeed",
+                "roughCost",
+              ],
+              {
+                asphalt: 1,
+                concrete: 0.95,
+                paving_stones: 0.8,
+                gravel: 0.65,
+                fine_gravel: 0.6,
+                compacted: 0.55,
+                ground: 0.45,
+                sand: 0.35,
+                unknownSpeed: 1,
+                roughCost: 1.15,
+                ...s.params,
+              },
+            )}
+            <label>
+              Закрытый участок SUMO (очистите для снятия)
+              <input name="closure" defaultValue={s.params.closure} />
+            </label>
+            <label>
+              Источник подтверждения
+              <input name="sourceNote" defaultValue={s.params.sourceNote} />
+            </label>
+            <label>
+              Действует включительно до
+              <input
+                type="date"
+                name="validUntil"
+                defaultValue={s.params.validUntil}
+              />
+            </label>
+          </details>
+        )}
         <h3>Сценарные суммы</h3>
         {numbers(["fare", "support", "municipal", "tco"], s.params)}
         {act && (

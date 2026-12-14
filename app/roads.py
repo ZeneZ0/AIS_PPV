@@ -2,6 +2,7 @@
 
 import math
 import xml.etree.ElementTree as ET
+from datetime import date
 from functools import lru_cache
 
 import networkx as nx
@@ -96,11 +97,53 @@ def network(key, checksum):
     )
 
 
-def build(graph, profile, blocked):
+ALPHA = {
+    "asphalt": 1,
+    "paved": 1,
+    "concrete": 0.95,
+    "paving_stones": 0.8,
+    "cobblestone": 0.8,
+    "gravel": 0.65,
+    "fine_gravel": 0.6,
+    "compacted": 0.55,
+    "dirt": 0.45,
+    "ground": 0.45,
+    "unpaved": 0.45,
+    "earth": 0.45,
+    "sand": 0.35,
+}
+
+
+def group(tags):
+    surface = tags.get("surface")
+    if surface not in ALPHA:
+        return "unknown"
+    return "hard" if ALPHA[surface] >= 0.8 else "loose"
+
+
+def factors(tags, p):
+    if not p.get("surface"):
+        return 1, 1
+    kind = group(tags)
+    if kind == "unknown":
+        return p.get("unknownSpeed", 1), 1
+    return p.get(
+        {
+            "unpaved": "ground",
+            "earth": "ground",
+            "dirt": "ground",
+            "cobblestone": "paving_stones",
+        }.get(tags["surface"], tags["surface"]),
+        ALPHA[tags["surface"]],
+    ), p.get("roughCost", 1.15) if kind == "loose" else 1
+
+
+def build(graph, profile, blocked, params=None):
     g = nx.DiGraph()
     for k, d in graph.nodes(data=True):
         if k not in blocked and allowed(d["tags"], profile):
-            g.add_node(k, **d)
+            alpha, beta = factors(d["tags"], params or {})
+            g.add_node(k, **dict(d, speed=d["speed"] * alpha, beta=beta))
     for a, b, d in graph.edges(data=True):
         if a in g and b in g:
             node = g.nodes[b]
@@ -118,7 +161,7 @@ def build(graph, profile, blocked):
 
 def describe(g, stops, xy, a, b, path):
     first, last = stops[a], stops[b]
-    metres = seconds = 0
+    metres = seconds = weighted = 0
     coords = []
     segments = []
     for i, k in enumerate(path):
@@ -132,6 +175,7 @@ def describe(g, stops, xy, a, b, path):
             raise ValueError("Неверное направление привязки")
         junction = turn.get("junction", 0)
         metres += length + junction
+        weighted += length * d["beta"] + junction
         seconds += (
             length / d["speed"] + junction / 8 + (12 if turn.get("signal") else 0)
         )
@@ -143,6 +187,7 @@ def describe(g, stops, xy, a, b, path):
         segments.append(
             dict(
                 edge=k,
+                group=group(tags),
                 points=pts,
                 metres=round(length + junction, 2),
                 surface=tags.get("surface", "unknown"),
@@ -155,7 +200,7 @@ def describe(g, stops, xy, a, b, path):
                 },
             )
         )
-    return [round(metres, 2), math.ceil(seconds), coords, segments]
+    return [round(metres, 2), math.ceil(seconds), coords, segments, weighted]
 
 
 def paths(g, x, y):
@@ -169,7 +214,7 @@ def paths(g, x, y):
             seen.add(tuple(p))
             yield p
     if len(seen) < 3:
-        main = set(next(iter(seen)))
+        main = set(nx.shortest_path(g, x, y, weight="sec"))
         p = nx.shortest_path(
             g, x, y, weight=lambda a, b, d: d["sec"] * (2 if b in main else 1)
         )
@@ -180,7 +225,7 @@ def paths(g, x, y):
 @lru_cache(maxsize=12)
 def graph_for(key, checksum, profile, blocked, coeff):
     g, stops, xy = network(key, checksum)
-    return build(g, profile, blocked), stops, xy
+    return build(g, profile, blocked, dict(coeff)), stops, xy
 
 
 @lru_cache(maxsize=8192)
@@ -200,13 +245,34 @@ def config(info, v):
         info["network"],
         info["hash"],
         PROFILES.get(v.get("kind"), PROFILES["Легковой"]),
-        (),
-        (),
+        (p["closure"],)
+        if p.get("closure") and p["validUntil"] >= date.today().isoformat()
+        else (),
+        tuple(
+            (k, p[k])
+            for k in (*ALPHA, "surface", "unknownSpeed", "roughCost")
+            if k in p
+        ),
+    )
+
+
+def weighted(leg):
+    return leg[4] if len(leg) > 4 else leg[0]
+
+
+def cover(leg):
+    return " · ".join(
+        f"{label} {sum(seg['metres'] for seg in leg[3] if seg['group'] == name):.0f} м"
+        for name, label in (
+            ("hard", "Твёрдое"),
+            ("loose", "Рыхлое"),
+            ("unknown", "Нет данных"),
+        )
     )
 
 
 def charge(leg, v):
-    return leg[0] * float(v["km"]) / 1000 + leg[1] * float(v["hour"]) / 3600
+    return weighted(leg) * float(v["km"]) / 1000 + leg[1] * float(v["hour"]) / 3600
 
 
 def choices(info, v, a, b):

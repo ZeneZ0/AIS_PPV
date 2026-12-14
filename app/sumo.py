@@ -9,7 +9,7 @@ import time
 
 import traci
 
-from . import geo
+from . import geo, roads
 from .economy import cost
 from .metrics import compute
 from .routing import insert, optimise
@@ -215,6 +215,43 @@ def run(cfg, seed, out, cancel=lambda: False):
         raise ValueError("Изменена сеть")
     stops = geo.read(folder / "stops.json")
     h = cfg["minutes"] * 60
+    # Freeze restrictions when a series is created. All vehicles in a run
+    # share the SUMO class, so use the intersection of their permitted edges.
+    p = cfg["params"]
+    graph = roads.network(key, cfg["hash"])[0]
+    profiles = {
+        roads.PROFILES.get(v.get("kind"), roads.PROFILES["Легковой"])
+        for v in vehicles(cfg)
+    }
+    closed = cfg.get("closed", [])
+    blocked = {
+        k
+        for k, d in graph.nodes(data=True)
+        if k in closed or not all(roads.allowed(d["tags"], pr) for pr in profiles)
+    }
+    if p.get("surface") or blocked:
+        import xml.etree.ElementTree as ET
+
+        tree = ET.parse(folder / "network.net.xml")
+        for edge in tree.findall("edge"):
+            k = edge.get("id")
+            if k not in graph:
+                continue
+            alpha, _ = roads.factors(graph.nodes[k]["tags"], p)
+            for lane in edge.findall("lane"):
+                if k in blocked:
+                    lane.attrib.pop("allow", None)
+                    lane.set("disallow", "all")
+                elif alpha < 1:
+                    lane.set(
+                        "speed",
+                        str(
+                            min(float(lane.get("speed")), graph.nodes[k]["speed"])
+                            * alpha
+                        ),
+                    )
+        tree.write(out / "network.net.xml", encoding="utf-8")
+        folder = out
     ids = cfg["corridor"]
     p = cfg["params"]
     rows = demand(cfg, seed)
@@ -253,6 +290,23 @@ def run(cfg, seed, out, cancel=lambda: False):
         sim = traci.getConnection("ppv")
         m = routes(sim, stops, ids)
         calibrate(exe, folder, out, m, stops, seed)
+        for a, row in m.items():
+            for b, leg in row.items():
+                if a == b:
+                    continue
+                if blocked.intersection(leg[2]):
+                    raise ValueError("Закрытый участок SUMO")
+                extra = 0
+                for j, k in enumerate(leg[2]):
+                    length = (
+                        stops[b]["offset"]
+                        if j == len(leg[2]) - 1
+                        else graph.nodes[k]["length"]
+                    )
+                    if not j:
+                        length -= stops[a]["offset"]
+                    extra += length * (roads.factors(graph.nodes[k]["tags"], p)[1] - 1)
+                leg.extend([[], leg[0] + extra])
         geo.write(out / "matrix.json", m)
         vs = vehicles(cfg)
         rs = {}
@@ -282,6 +336,11 @@ def run(cfg, seed, out, cancel=lambda: False):
                             if name in sim.vehicle.getIDList()
                             else 0
                         )
+                    leg = m[v["pos"]][dest]
+                    billed = length * roads.weighted(leg) / leg[0] if leg[0] else length
+                    v["billed"] = v.get("billed", 0) + billed
+                    if not v["load"]:
+                        v["emptyBilled"] = v.get("emptyBilled", 0) + billed
                     v["metres"] += length
                     v["seconds"] += t - start
                     v["pm"] += length * v["load"]
@@ -455,12 +514,16 @@ def run(cfg, seed, out, cancel=lambda: False):
                 empty=v["empty"],
                 pkm=v["pm"],
                 skm=v["metres"] * v["capacity"],
-                cost=cost(v, v["metres"], v["seconds"], True),
-                emptyCost=cost(v, v["empty"], v["emptySec"], False),
+                cost=cost(v, v.get("billed", 0), v["seconds"], True),
+                emptyCost=cost(v, v.get("emptyBilled", 0), v["emptySec"], False),
             )
             for v in vs
             if v["activated"]
         ]
+        for r in rows:
+            if r["status"] == "completed":
+                limit = r["direct"] + min(p["extra"], p["rho"] * r["direct"])
+                r["executionOverrun"] = max(0, r["finished"] - r["picked"] - limit)
         geo.write(out / "trips.json", rows)
         geo.write(out / "movement.json", snapshot)
         geo.write(out / "dispatch.json", log)

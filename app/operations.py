@@ -362,8 +362,10 @@ def drive(c, inf, now, u, vid, x):
             seconds=sec,
             load=v["load"],
             capacity=v["capacity"],
-            cost=cost(v, length, sec, not v["activated"]),
-            emptyCost=cost(v, length, sec, False) if not v["load"] else 0,
+            cost=cost(v, roadmodel.weighted(travel), sec, not v["activated"]),
+            emptyCost=cost(v, roadmodel.weighted(travel), sec, False)
+            if not v["load"]
+            else 0,
         )
         c.execute(
             "update vehicle set arrived=true,updated=now(),pos=%s,gps=null,gps_at=null where id=%s",

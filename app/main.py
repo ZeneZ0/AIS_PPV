@@ -319,6 +319,21 @@ def archive(vid: int, u=admin):
 
 
 class Params(BaseModel):
+    surface: int = Field(default=0, ge=0, le=1)
+    roughCost: float = Field(default=1.15, ge=1, le=5)
+    unknownSpeed: float = Field(default=1, gt=0, le=1)
+    closure: str = Field(default="", max_length=64)
+    sourceNote: str = Field(default="", max_length=200)
+    validUntil: str = Field(default="", max_length=16)
+    asphalt: float = Field(default=1, gt=0, le=1)
+    concrete: float = Field(default=0.95, gt=0, le=1)
+    paving_stones: float = Field(default=0.8, gt=0, le=1)
+    gravel: float = Field(default=0.65, gt=0, le=1)
+    fine_gravel: float = Field(default=0.6, gt=0, le=1)
+    compacted: float = Field(default=0.55, gt=0, le=1)
+    ground: float = Field(default=0.45, gt=0, le=1)
+    sand: float = Field(default=0.35, gt=0, le=1)
+
     model_config = ConfigDict(allow_inf_nan=False)
     weights: list[float]
     refs: list[float]
@@ -337,6 +352,23 @@ def settings(x: Params, u=admin):
     def update(c, i, t):
         p = x.model_dump()
         validate(p)
+        if p["closure"]:
+            from datetime import date
+
+            if (
+                p["closure"] not in roadmodel.network(i["network"], i["hash"])[0]
+                or not p["sourceNote"].strip()
+                or not p["validUntil"]
+                or date.fromisoformat(p["validUntil"]) < date.today()
+            ):
+                raise H(422, "Проверьте код участка, источник и срок запрета")
+        if p["closure"] or i["params"].get("closure"):
+            audit(
+                c,
+                u["login"],
+                "Ограничение проезда",
+                p["closure"] + " " + p["sourceNote"] + " " + p["validUntil"],
+            )
         i["params"] = p
         c.execute("update settings set params=%s", (J(p),))
         return plan(c, i, t)
@@ -443,6 +475,7 @@ def alternatives(a: str, b: str, vehicle: int = 0, u=Depends(user)):
             seconds=l[1],
             points=l[2],
             segments=l[3],
+            cover=roadmodel.cover(l),
             cost=round(roadmodel.charge(l, v), 2),
             fast=l[1] == min(x[1] for x in legs),
             short=l[0] == min(x[0] for x in legs),

@@ -23,6 +23,7 @@ def positions(route, rid, fixed):
 
 
 from .roads import leg as road_leg
+from .roads import weighted
 
 
 def simulate(v, route, rs, m, p, now):
@@ -47,7 +48,7 @@ def simulate(v, route, rs, m, p, now):
     }
     if load != sum(rs[k]["seats"] for k in picked) or not 0 <= load <= v["capacity"]:
         raise Invalid("Неверная начальная загрузка")
-    length = empty = pkm = wait = delay = 0
+    billable = length = empty = pkm = wait = delay = 0
     events = []
     seen = set()
     for k, kind in route:
@@ -59,6 +60,7 @@ def simulate(v, route, rs, m, p, now):
         metres, sec = leg[:2]
         t += sec
         length += metres
+        billable += weighted(leg)
         pkm += metres * load
         empty += metres if not load else 0
         pos = dest
@@ -103,7 +105,7 @@ def simulate(v, route, rs, m, p, now):
         skm=length * v["capacity"],
         W=wait,
         D=delay,
-        C=cost(v, length, t - start, bool(route) and not v.get("activated")),
+        C=cost(v, billable, t - start, bool(route) and not v.get("activated")),
     )
 
 
