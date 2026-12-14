@@ -14,6 +14,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from . import auth, geo
 from . import operations as ops
+from . import roads as roadmodel
 from .auth import admin, book, dispatch, driver, user
 from .economy import PROFILES, validate
 from .operations import find, plan, transact
@@ -418,10 +419,36 @@ def roads(key: str, u=Depends(user)):
 def path(a: str, b: str, u=Depends(user)):
     with connect() as c:
         i = ops.info(c)
-    leg = geo.matrix(i["network"], i["hash"]).get(a, {}).get(b)
+    leg = roadmodel.Matrix(i).leg(dict(km=15, hour=250), a, b)
     if not leg:
         raise H(422, "Нет доступного пути")
-    return leg
+    return leg[:3]
+
+
+@app.get("/api/alternatives")
+def alternatives(a: str, b: str, vehicle: int = 0, u=Depends(user)):
+    with connect() as c:
+        i = ops.info(c)
+        v = (
+            ops.find(ops.fleet(c, i["network"]), vehicle)
+            if vehicle and u["role"] == "dispatcher"
+            else dict(km=15, hour=250)
+        )
+    legs = roadmodel.choices(i, v, a, b)
+    if not legs:
+        raise H(422, "Нет допустимого пути")
+    return [
+        dict(
+            metres=l[0],
+            seconds=l[1],
+            points=l[2],
+            segments=l[3],
+            cost=round(roadmodel.charge(l, v), 2),
+            fast=l[1] == min(x[1] for x in legs),
+            short=l[0] == min(x[0] for x in legs),
+        )
+        for l in legs
+    ]
 
 
 @app.get("/api/state")
@@ -435,7 +462,7 @@ def state(u=Depends(user)):
         vs = ops.fleet(c, key)
         rs = ops.requests(c, key, True)
         ss = ops.stops(c, key)
-        m = geo.matrix(key, i["hash"])
+        m = roadmodel.Matrix(i)
         if role == "passenger":
             rs = {k: r for k, r in rs.items() if r["owner"] == login}
             vs = [
@@ -483,7 +510,7 @@ def state(u=Depends(user)):
                     )
                 )
                 if role != "passenger":
-                    coords.extend(m[pos][dest][2])
+                    coords.extend((m.leg(v, pos, dest) or [0, 0, []])[2])
                 pos = dest
             v.update(route=events, path=coords)
             if role in ("passenger", "driver"):

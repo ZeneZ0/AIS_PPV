@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException as H
 from fastapi.encoders import jsonable_encoder
 
-from . import geo
+from . import roads as roadmodel
 from .economy import cost
 from .routing import Invalid, evaluate, insert, optimise, simulate, strip
 from .store import J, audit, connect
@@ -81,7 +81,7 @@ def save_plan(c, v, ev, m, inf):
     points = []
     pos = v["pos"]
     for e in ev:
-        points += m[pos][e["stop"]][2]
+        points += m.leg(v, pos, e["stop"])[2]
         pos = e["stop"]
     geom = (
         json.dumps(dict(type="LineString", coordinates=points))
@@ -106,7 +106,7 @@ def save_plan(c, v, ev, m, inf):
 def plan(c, inf, now, global_search=False, manual=None, drop=None, failed=None):
     key = inf["network"]
     p = inf["params"]
-    m = geo.matrix(key, inf["hash"])
+    m = roadmodel.Matrix(inf)
     vs = fleet(c, key)
     original = {v["id"]: v["route"][:] for v in vs}
     rs = requests(c, key)
@@ -216,6 +216,10 @@ def plan(c, inf, now, global_search=False, manual=None, drop=None, failed=None):
         if r["status"] == "onboard":
             continue
         vid = owners.get(k)
+        if vid:
+            vehicle = find(vs, vid)
+            direct = m.leg(vehicle, r["origin"], r["destination"], True)
+            c.execute("update request set direct=%s where id=%s", (direct[1], k))
         status = "assigned" if vid else "pending"
         why = (
             ""
@@ -267,7 +271,7 @@ def create(c, inf, now, user, x):
         i not in ss or not ss[i]["active"] or not ss[i]["verified"] for i in (a, b)
     ):
         raise H(422, "Выберите разные проверенные остановки")
-    direct = geo.matrix(key, inf["hash"]).get(a, {}).get(b)
+    direct = roadmodel.Matrix(inf).leg(dict(km=15, hour=250), a, b, True)
     if not direct:
         raise H(422, "Остановки недостижимы")
     owner = x.owner if user["role"] == "dispatcher" else user["login"]
@@ -342,14 +346,17 @@ def drive(c, inf, now, u, vid, x):
     rs = requests(c, inf["network"])
     k, kind = v["route"][0]
     r = rs[k]
-    m = geo.matrix(inf["network"], inf["hash"])
+    m = roadmodel.Matrix(inf)
     dest = r["origin" if kind == "in" else "destination"]
     if not v["available"]:
         raise H(409, "ТС недоступно. Свяжитесь с диспетчером")
     if x.action == "arrive":
         if v["arrived"]:
             raise H(409, "Прибытие уже отмечено")
-        length, sec = m[v["pos"]][dest][:2]
+        travel = m.leg(v, v["pos"], dest)
+        if not travel:
+            raise H(409, "Нет допустимого пути")
+        length, sec = travel[:2]
         stats = dict(
             metres=length,
             seconds=sec,

@@ -22,6 +22,9 @@ def positions(route, rid, fixed):
             yield i, j, a[:j] + [(rid, "out")] + a[j:]
 
 
+from .roads import leg as road_leg
+
+
 def simulate(v, route, rs, m, p, now):
     if route and not v["available"]:
         raise Invalid("ТС недоступно")
@@ -50,7 +53,7 @@ def simulate(v, route, rs, m, p, now):
     for k, kind in route:
         r = rs[k]
         dest = point(r, kind)
-        leg = m.get(pos, {}).get(dest)
+        leg = road_leg(m, v, pos, dest)
         if not leg:
             raise Invalid("Нет дорожного пути")
         metres, sec = leg[:2]
@@ -75,7 +78,7 @@ def simulate(v, route, rs, m, p, now):
         else:
             if k not in picked:
                 raise Invalid("Высадка без посадки")
-            direct = m.get(r["origin"], {}).get(r["destination"])
+            direct = road_leg(m, v, r["origin"], r["destination"], True)
             if not direct:
                 raise Invalid("Нет прямого пути")
             d = max(0, t - picked.pop(k) - direct[1])

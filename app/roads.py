@@ -3,10 +3,12 @@
 import math
 import xml.etree.ElementTree as ET
 from functools import lru_cache
+
 import networkx as nx
 from pyproj import Transformer
 from shapely.geometry import LineString
 from shapely.ops import substring
+
 from . import geo
 
 # Illustrative dimensions in tonnes and metres, not measurements of the fleet.
@@ -173,3 +175,64 @@ def paths(g, x, y):
         )
         if tuple(p) not in seen:
             yield p
+
+
+@lru_cache(maxsize=12)
+def graph_for(key, checksum, profile, blocked, coeff):
+    g, stops, xy = network(key, checksum)
+    return build(g, profile, blocked), stops, xy
+
+
+@lru_cache(maxsize=8192)
+def alternative(config, a, b):
+    g, s, xy = graph_for(*config)
+    if a not in s or b not in s or a == b:
+        return []
+    x, y = s[a]["edge"], s[b]["edge"]
+    if x == y and s[a]["offset"] >= s[b]["offset"]:
+        return []
+    return [describe(g, s, xy, a, b, p) for p in paths(g, x, y)]
+
+
+def config(info, v):
+    p = info["params"]
+    return (
+        info["network"],
+        info["hash"],
+        PROFILES.get(v.get("kind"), PROFILES["Легковой"]),
+        (),
+        (),
+    )
+
+
+def charge(leg, v):
+    return leg[0] * float(v["km"]) / 1000 + leg[1] * float(v["hour"]) / 3600
+
+
+def choices(info, v, a, b):
+    legs = alternative(config(info, v), a, b)
+    # Keep the direct baseline tied to the fastest admissible path.
+    return sorted(legs, key=lambda l: (charge(l, v), l[1]))
+
+
+class Matrix:
+    def __init__(self, info):
+        self.info = info
+        self.cache = {}
+
+    def leg(self, v, a, b, fast=False):
+        if a == b:
+            return [0, 0, [], []]
+        key = (v.get("kind"), v["km"], v["hour"], a, b, fast)
+        if key not in self.cache:
+            legs = choices(self.info, v, a, b)
+            self.cache[key] = (
+                (min(legs, key=lambda l: l[1]) if fast else legs[0]) if legs else None
+            )
+        return self.cache[key]
+
+
+def leg(m, v, a, b, fast=False):
+    if isinstance(m, Matrix):
+        return m.leg(v, a, b, fast)
+    return m.get(a, {}).get(b)

@@ -14,6 +14,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from scipy.stats import t as student
 
 from . import geo, routing
+from . import roads as roadmodel
 from .auth import dispatch
 from .economy import PROFILES, validate
 from .metrics import UNITS, compute
@@ -334,7 +335,7 @@ def benchmark(u=dispatch):
     ids = [k for k, r in ss.items() if r["active"] and r["verified"]]
     if len(ids) < 3 or not vs:
         raise H(409, "Нужны три остановки и транспорт")
-    m = geo.matrix(i["network"], i["hash"])
+    m = roadmodel.Matrix(i)
     p = i["params"]
     vs = [
         dict(
