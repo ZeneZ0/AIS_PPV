@@ -1,0 +1,19 @@
+http://127.0.0.1:8113/api/public 200
+http://127.0.0.1:8113/api/login 200
+http://127.0.0.1:8113/api/state 200
+http://127.0.0.1:8113/api/roads/baley 200
+http://127.0.0.1:8113/api/roads/baley 200
+http://127.0.0.1:8113/api/alternatives?a=2124712609&b=11492443732&vehicle=0 200
+http://127.0.0.1:8113/api/state 200
+[] Новая поездка
+http://127.0.0.1:8113/api/state 200
+http://127.0.0.1:8113/api/requests 201
+http://127.0.0.1:8113/api/public 200
+http://127.0.0.1:8113/api/login 200
+http://127.0.0.1:8113/api/state 200
+http://127.0.0.1:8113/api/roads/baley 200
+http://127.0.0.1:8113/api/roads/baley 200
+http://127.0.0.1:8113/api/alternatives?a=2124712609&b=11492443732&vehicle=0 200
+http://127.0.0.1:8113/api/state 200
+[] Новая поездка
+http://127.0.0.1:8113/api/requests 201
