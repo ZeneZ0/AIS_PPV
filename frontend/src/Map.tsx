@@ -130,7 +130,12 @@ export function MapView({
     map = useRef<L.Map | null>(null),
     [wide, set] = useState(false),
     [err, error] = useState(""),
-    [line, path] = useState<any[]>([]);
+    [routes, path] = useState<Obj[]>([]),
+    [index, choose] = useState(0),
+    [vehicle, V] = useState("0"),
+    [layer, show] = useState("");
+  const selected = routes[index],
+    line = selected?.points ?? [];
   const pt = (k: string): L.LatLngTuple => [s.stops[k].lat, s.stops[k].lon];
   function fit() {
     let keys = Object.keys(s.stops);
@@ -182,17 +187,20 @@ export function MapView({
     let stale = false;
     fit();
     path([]);
+    choose(0);
     error("");
     if (pair?.every(Boolean) && pair[0] !== pair[1])
-      api("path?a=" + pair[0] + "&b=" + pair[1])
+      api("alternatives?a=" + pair[0] + "&b=" + pair[1] + "&vehicle=" + vehicle)
         .then((x) => {
-          if (!stale) path(x[2]);
+          if (!stale) path(x);
         })
-        .catch((e) => error(e.message));
+        .catch((e) => {
+          if (!stale) error(e.message);
+        });
     return () => {
       stale = true;
     };
-  }, [pair?.join(), focus]);
+  }, [pair?.join(), focus, vehicle, s.network, JSON.stringify(s.params)]);
   useEffect(() => {
     let m = map.current!;
     let g = L.layerGroup().addTo(m);
@@ -207,7 +215,49 @@ export function MapView({
       if (!focus || v.id === focus)
         route(v.path, ["#096c65", "#ea8740", "#6c59df", "#2674c8"][v.id % 4]);
     });
+    routes.forEach((r, i) => {
+      if (i !== index)
+        L.polyline(
+          r.points.map(([x, y]: number[]) => [y, x]),
+          { color: "#59677c", weight: 4, dashArray: "6 6" },
+        ).addTo(g);
+    });
     route(line, "#00746b");
+    if (layer)
+      selected?.segments.forEach((seg: Obj) => {
+        const signs = Object.entries(seg.limits).map(([k, v]) => k + "=" + v);
+        if (seg.signal) signs.push("Светофор (+12 с)");
+        if (layer === "rules" && !signs.length) return;
+        const color =
+          layer === "rules"
+            ? "#c83a48"
+            : seg.group === "hard"
+              ? "#08764c"
+              : seg.group === "loose"
+                ? "#bd6312"
+                : "#646a85";
+        L.polyline(
+          seg.points.map(([x, y]: number[]) => [y, x]),
+          { color, weight: 7 },
+        )
+          .bindPopup(
+            tip(
+              "OSM / SUMO · без натурной проверки · " +
+                seg.edge +
+                " · " +
+                seg.metres +
+                " м · " +
+                (seg.surface === "unknown"
+                  ? "покрытие неизвестно"
+                  : seg.surface) +
+                " · " +
+                seg.speed +
+                " км/ч · " +
+                signs.join(", "),
+            ),
+          )
+          .addTo(g);
+      });
     function tip(t: string) {
       let span = document.createElement("span");
       span.textContent = t;
@@ -284,29 +334,94 @@ export function MapView({
     return () => {
       g.remove();
     };
-  }, [JSON.stringify([s.stops, s.vehicles, line, pair, focus]), onPick]);
+  }, [
+    JSON.stringify([s.stops, s.vehicles, routes, index, layer, pair, focus]),
+    onPick,
+  ]);
   return (
-    <div className={"mapbox " + (wide ? "wide" : "")}>
-      <div ref={ref} className="map" />
-      <div className="tools">
-        <button
-          type="button"
-          className="icon"
-          title="Весь маршрут"
-          onClick={fit}
-        >
-          <LocateFixed />
-        </button>
-        <button
-          type="button"
-          className="icon"
-          title="Масштаб карты"
-          onClick={() => set(!wide)}
-        >
-          {wide ? <Minimize2 /> : <Maximize2 />}
-        </button>
+    <>
+      {pair && (
+        <>
+          {s.role === "dispatcher" && (
+            <label>
+              Расчёт для транспорта
+              <select value={vehicle} onChange={(e) => V(e.target.value)}>
+                <option value="0">Легковой · 15 ₽/км · 250 ₽/ч</option>
+                {s.vehicles.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {routes.length > 0 && (
+            <>
+              <div className="paths">
+                {routes.map((r, i) => (
+                  <button
+                    type="button"
+                    key={i}
+                    aria-pressed={i === index}
+                    onClick={() => choose(i)}
+                  >
+                    <b>{i === 0 ? "Рекомендуемый" : "Вариант " + (i + 1)}</b>
+                    <span>
+                      {(r.metres / 1000).toFixed(2)} км ·{" "}
+                      {Math.ceil(r.seconds / 60)} мин · {r.cost} ₽
+                    </span>
+                    <small>
+                      {[r.fast && "Быстрый", r.short && "Короткий"]
+                        .filter(Boolean)
+                        .join(" · ") || "Объезд"}{" "}
+                      · {r.cover}
+                    </small>
+                  </button>
+                ))}
+              </div>
+              <select
+                aria-label="Слой маршрута"
+                value={layer}
+                onChange={(e) => show(e.target.value)}
+              >
+                <option value="">Маршрут</option>
+                <option value="rules">Ограничения и светофоры</option>
+                <option value="surface">Покрытие</option>
+              </select>
+              {layer && (
+                <small>
+                  {layer === "surface"
+                    ? "Зелёный — твёрдое, оранжевый — рыхлое, серый — нет данных. "
+                    : "Красный — участки с ограничениями. "}
+                  Нажмите на участок для подробностей.
+                </small>
+              )}
+            </>
+          )}
+        </>
+      )}
+      <div className={"mapbox " + (wide ? "wide" : "")}>
+        <div ref={ref} className="map" />
+        <div className="tools">
+          <button
+            type="button"
+            className="icon"
+            title="Весь маршрут"
+            onClick={fit}
+          >
+            <LocateFixed />
+          </button>
+          <button
+            type="button"
+            className="icon"
+            title="Масштаб карты"
+            onClick={() => set(!wide)}
+          >
+            {wide ? <Minimize2 /> : <Maximize2 />}
+          </button>
+        </div>
+        {err && <div className="warning">{err}</div>}
       </div>
-      {err && <div className="warning">{err}</div>}
-    </div>
+    </>
   );
 }

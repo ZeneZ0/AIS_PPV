@@ -9,7 +9,7 @@ import time
 
 import traci
 
-from . import geo
+from . import geo, roads
 from .economy import cost
 from .metrics import compute
 from .routing import insert, optimise
@@ -86,6 +86,48 @@ def vehicles(cfg):
     ]
 
 
+def signal_wait(sim, edges, offset, t):
+    """Estimate first signal delay for the static SUMO program, before boarding."""
+    eta = 3.0  # acceleration from rest
+    for a, b in zip(edges, edges[1:]):
+        lane = a + "_0"
+        eta += (sim.lane.getLength(lane) - offset) / min(
+            13.89, sim.lane.getMaxSpeed(lane)
+        )
+        offset = 0
+        for tls in sim.trafficlight.getIDList():
+            for idx, links in enumerate(sim.trafficlight.getControlledLinks(tls)):
+                if not any(
+                    x[0].startswith(a + "_") and x[1].startswith(b + "_") for x in links
+                ):
+                    continue
+                phases = next(
+                    l.phases
+                    for l in sim.trafficlight.getAllProgramLogics(tls)
+                    if l.programID == sim.trafficlight.getProgram(tls)
+                )
+                i = sim.trafficlight.getPhase(tls)
+                remaining = sim.trafficlight.getNextSwitch(tls) - t - eta
+                for _ in range(2 * len(phases) + 1):
+                    if remaining > 4 and phases[i].state[idx] in "gG":
+                        delay = max(0, remaining - phases[i].duration)
+                        # Acceleration after a full stop (SUMO passenger accel 2.6 m/s²).
+                        return (
+                            delay + min(13.89, sim.lane.getMaxSpeed(lane)) / (2 * 2.6)
+                            if delay
+                            else 0
+                        )
+                    i = (i + 1) % len(phases)
+                    remaining += phases[i].duration
+                return 0
+        # The longitudinal lane lengths exclude internal junctions.
+        for link in sim.lane.getLinks(lane):
+            if link[0].startswith(b + "_"):
+                eta += link[7] / min(13.89, sim.lane.getMaxSpeed(lane))
+                break
+    return 0
+
+
 def routes(sim, stops, ids):
     # Same directed SUMO paths for baseline and dispatch. Distances adjusted for stop positions.
     m = {k: {} for k in ids}
@@ -97,19 +139,28 @@ def routes(sim, stops, ids):
             first, last = stops[a], stops[b]
             x, y = first["edge"], last["edge"]
             route = sim.simulation.findRoute(x, y)
-            if not route.edges or (x == y and first["offset"] >= last["offset"]):
+            edges = list(route.edges)
+            if x == y and first["offset"] >= last["offset"]:
+                edges = []
+                for link in sim.lane.getLinks(x + "_0"):
+                    via = link[0].rsplit("_", 1)[0]
+                    back = sim.simulation.findRoute(via, y)
+                    if back.edges and via != x:
+                        edges = [x, *back.edges]
+                        break
+            if not edges:
                 raise ValueError("Несвязная пара SUMO " + a + " → " + b)
             length = sec = 0
-            for idx, e in enumerate(route.edges):
+            for idx, e in enumerate(edges):
                 lane = e + "_0"
                 d = sim.lane.getLength(lane)
-                if idx == len(route.edges) - 1:
+                if idx == len(edges) - 1:
                     d = last["offset"]
                 if idx == 0:
                     d -= first["offset"]
                 length += d
                 sec += d / min(13.89, sim.lane.getMaxSpeed(lane))
-            m[a][b] = [length, math.ceil(sec + 6), list(route.edges)]
+            m[a][b] = [length, math.ceil(sec + 6), edges]
     return m
 
 
@@ -162,12 +213,16 @@ def calibrate(exe, folder, out, m, stops, seed):
     data = ET.parse(report).findall("tripinfo")
     if len(data) != len(reference):
         raise ValueError("Не все прямые пути воспроизведены")
+    waits = {}
     for item in data:
         a, b = reference[item.get("id")]
+        waits[a, b] = float(item.get("waitingTime"))
         m[a][b][:2] = [
             float(item.get("routeLength")),
             int(float(item.get("duration"))) + 1,
         ]
+
+    return waits
 
 
 TYPE = '<vType id="van" vClass="passenger" maxSpeed="13.89" speedFactor="1.0" speedDev="0" sigma="0" />'
@@ -184,6 +239,43 @@ def run(cfg, seed, out, cancel=lambda: False):
         raise ValueError("Изменена сеть")
     stops = geo.read(folder / "stops.json")
     h = cfg["minutes"] * 60
+    # Freeze restrictions when a series is created. All vehicles in a run
+    # share the SUMO class, so use the intersection of their permitted edges.
+    p = cfg["params"]
+    graph = roads.network(key, cfg["hash"])[0]
+    profiles = {
+        roads.PROFILES.get(v.get("kind"), roads.PROFILES["Легковой"])
+        for v in vehicles(cfg)
+    }
+    closed = cfg.get("closed", [])
+    blocked = {
+        k
+        for k, d in graph.nodes(data=True)
+        if k in closed or not all(roads.allowed(d["tags"], pr) for pr in profiles)
+    }
+    if p.get("surface") or blocked:
+        import xml.etree.ElementTree as ET
+
+        tree = ET.parse(folder / "network.net.xml")
+        for edge in tree.findall("edge"):
+            k = edge.get("id")
+            if k not in graph:
+                continue
+            alpha, _ = roads.factors(graph.nodes[k]["tags"], p)
+            for lane in edge.findall("lane"):
+                if k in blocked:
+                    lane.attrib.pop("allow", None)
+                    lane.set("disallow", "all")
+                elif alpha < 1:
+                    lane.set(
+                        "speed",
+                        str(
+                            min(float(lane.get("speed")), graph.nodes[k]["speed"])
+                            * alpha
+                        ),
+                    )
+        tree.write(out / "network.net.xml", encoding="utf-8")
+        folder = out
     ids = cfg["corridor"]
     p = cfg["params"]
     rows = demand(cfg, seed)
@@ -221,7 +313,42 @@ def run(cfg, seed, out, cancel=lambda: False):
     try:
         sim = traci.getConnection("ppv")
         m = routes(sim, stops, ids)
-        calibrate(exe, folder, out, m, stops, seed)
+        waits = calibrate(exe, folder, out, m, stops, seed)
+        # Bound non-green time per controlled movement in this static network.
+        red = {}
+        for tls in sim.trafficlight.getIDList():
+            phases = next(
+                l.phases
+                for l in sim.trafficlight.getAllProgramLogics(tls)
+                if l.programID == sim.trafficlight.getProgram(tls)
+            )
+            for j, links in enumerate(sim.trafficlight.getControlledLinks(tls)):
+                for src, dst, _ in links:
+                    red[src.rsplit("_", 1)[0], dst.rsplit("_", 1)[0]] = sum(
+                        ph.duration for ph in phases if ph.state[j] not in "gG"
+                    )
+        for a, row in m.items():
+            for b, leg in row.items():
+                if a == b:
+                    continue
+                if blocked.intersection(leg[2]):
+                    raise ValueError("Закрытый участок SUMO")
+                extra = 0
+                for j, k in enumerate(leg[2]):
+                    length = (
+                        stops[b]["offset"]
+                        if j == len(leg[2]) - 1
+                        else graph.nodes[k]["length"]
+                    )
+                    if not j:
+                        length -= stops[a]["offset"]
+                    extra += length * (roads.factors(graph.nodes[k]["tags"], p)[1] - 1)
+                reserve = max(
+                    0,
+                    sum(red.get(pair, 0) for pair in zip(leg[2], leg[2][1:]))
+                    - waits[a, b],
+                )
+                leg.extend([[], leg[0] + extra, reserve])
         geo.write(out / "matrix.json", m)
         vs = vehicles(cfg)
         rs = {}
@@ -251,6 +378,11 @@ def run(cfg, seed, out, cancel=lambda: False):
                             if name in sim.vehicle.getIDList()
                             else 0
                         )
+                    leg = m[v["pos"]][dest]
+                    billed = length * roads.weighted(leg) / leg[0] if leg[0] else length
+                    v["billed"] = v.get("billed", 0) + billed
+                    if not v["load"]:
+                        v["emptyBilled"] = v.get("emptyBilled", 0) + billed
                     v["metres"] += length
                     v["seconds"] += t - start
                     v["pm"] += length * v["load"]
@@ -360,6 +492,16 @@ def run(cfg, seed, out, cancel=lambda: False):
                     dest = loop[v["line"]]
                 else:
                     while v["route"]:
+                        # Release existing riders at this stop before admitting new ones.
+                        for j, (rid, event) in enumerate(v["route"]):
+                            rr = rs[rid]
+                            if (
+                                rr["origin"] if event == "in" else rr["destination"]
+                            ) != pos:
+                                break
+                            if event == "out" and rr["status"] == "onboard":
+                                v["route"].insert(0, v["route"].pop(j))
+                                break
                         k, kind = v["route"][0]
                         r = rs[k]
                         dest = r["origin" if kind == "in" else "destination"]
@@ -371,6 +513,32 @@ def run(cfg, seed, out, cancel=lambda: False):
                                 r.update(status="missed")
                                 v["route"].remove((k, "out"))
                                 continue
+                            # Hold an empty vehicle before boarding if red would consume
+                            # the entire ride allowance. Waiting still counts towards SLA.
+                            if not v["load"] and t - r["ready"] < p["wait"]:
+                                edges = m[pos][r["destination"]][2]
+                                if signal_wait(
+                                    sim, edges, stops[pos]["offset"], t
+                                ) > min(p["extra"], p["rho"] * r["direct"]):
+                                    v["route"].insert(0, (k, kind))
+                                    break
+                            forecast = 0
+                            current = pos
+                            for rid, event in v["route"]:
+                                nxt = rs[rid][
+                                    "origin" if event == "in" else "destination"
+                                ]
+                                forecast += m[current][nxt][1]
+                                current = nxt
+                                if rid == k and event == "out":
+                                    break
+                            if forecast > r["direct"] + min(
+                                p["extra"], p["rho"] * r["direct"]
+                            ):
+                                v["route"].remove((k, "out"))
+                                r.update(status="pending", vehicle=None)
+                                continue
+                            r["plannedRide"] = forecast
                             r.update(status="onboard", picked=t)
                             v["load"] += 1
                         else:
@@ -379,7 +547,7 @@ def run(cfg, seed, out, cancel=lambda: False):
                         if not 0 <= v["load"] <= v["capacity"]:
                             raise RuntimeError("Нарушена вместимость")
                         log.append([t, i, kind, k])
-                    if not v["route"]:
+                    if not v["route"] or dest == pos:
                         continue
                 if t >= h:
                     continue
@@ -405,12 +573,17 @@ def run(cfg, seed, out, cancel=lambda: False):
                 empty=v["empty"],
                 pkm=v["pm"],
                 skm=v["metres"] * v["capacity"],
-                cost=cost(v, v["metres"], v["seconds"], True),
-                emptyCost=cost(v, v["empty"], v["emptySec"], False),
+                cost=cost(v, v.get("billed", 0), v["seconds"], True),
+                emptyCost=cost(v, v.get("emptyBilled", 0), v["emptySec"], False),
             )
             for v in vs
             if v["activated"]
         ]
+        for r in rows:
+            if r["status"] == "completed":
+                limit = r["direct"] + min(p["extra"], p["rho"] * r["direct"])
+                r["planningOverrun"] = max(0, r.get("plannedRide", 0) - limit)
+                r["executionOverrun"] = max(0, r["finished"] - r["picked"] - limit)
         geo.write(out / "trips.json", rows)
         geo.write(out / "movement.json", snapshot)
         geo.write(out / "dispatch.json", log)

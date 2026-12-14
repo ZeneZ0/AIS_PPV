@@ -9,7 +9,7 @@ import time
 
 import httpx
 
-from app import economy, geo, routing
+from app import economy, geo, roads, routing
 
 
 def main(base):
@@ -50,8 +50,8 @@ def main(base):
         round(max(times), 3),
     )
     client.post("/api/logout", headers=token)
-    m = geo.matrix("baley", geo.verify("baley"))
-    a, b = list(m)[:2]
+    m = roads.Matrix(dict(network="baley", hash=geo.verify("baley"), params={}))
+    a, b = list(geo.read(geo.network("baley") / "stops.json"))[:2]
     rs = {
         i: dict(origin=a, destination=b, ready=0, status="pending", seats=1)
         for i in range(51)

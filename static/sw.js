@@ -1,4 +1,4 @@
-const V = "ppv-shell-2";
+const V = "ppv-shell-3";
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(V);

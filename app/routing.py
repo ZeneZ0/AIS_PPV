@@ -4,6 +4,8 @@ import time
 from itertools import permutations
 
 from .economy import cost, objective, validate
+from .roads import leg as road_leg
+from .roads import weighted
 
 
 class Invalid(ValueError):
@@ -35,6 +37,7 @@ def simulate(v, route, rs, m, p, now):
     load = v["load"]
     t = max(now, v.get("start", now))
     start = t
+    reserves = {}
     picked = {
         k: r["picked"]
         for k, r in rs.items()
@@ -44,18 +47,25 @@ def simulate(v, route, rs, m, p, now):
     }
     if load != sum(rs[k]["seats"] for k in picked) or not 0 <= load <= v["capacity"]:
         raise Invalid("Неверная начальная загрузка")
-    length = empty = pkm = wait = delay = 0
+    billable = length = empty = pkm = wait = delay = 0
     events = []
     seen = set()
     for k, kind in route:
         r = rs[k]
         dest = point(r, kind)
-        leg = m.get(pos, {}).get(dest)
+        leg = road_leg(m, v, pos, dest)
         if not leg:
             raise Invalid("Нет дорожного пути")
         metres, sec = leg[:2]
+        # Reserve only for multi-leg rides, without changing direct times,
+        # ETA, costs or measured outcomes. Direct departures use live phases.
+        if len(leg) > 5:
+            for rider in picked:
+                count, margin = reserves.get(rider, (0, 0))
+                reserves[rider] = (count + 1, margin + leg[5])
         t += sec
         length += metres
+        billable += weighted(leg)
         pkm += metres * load
         empty += metres if not load else 0
         pos = dest
@@ -75,11 +85,15 @@ def simulate(v, route, rs, m, p, now):
         else:
             if k not in picked:
                 raise Invalid("Высадка без посадки")
-            direct = m.get(r["origin"], {}).get(r["destination"])
+            direct = road_leg(m, v, r["origin"], r["destination"], True)
             if not direct:
                 raise Invalid("Нет прямого пути")
             d = max(0, t - picked.pop(k) - direct[1])
-            if d > min(p["extra"], p["rho"] * direct[1]) + 1e-6:
+            count, margin = reserves.get(k, (0, 0))
+            if (
+                d + (margin if count > 1 else 0)
+                > min(p["extra"], p["rho"] * direct[1]) + 1e-6
+            ):
                 raise Invalid("Превышен объезд")
             delay += d * n / 60
             load -= n
@@ -100,7 +114,7 @@ def simulate(v, route, rs, m, p, now):
         skm=length * v["capacity"],
         W=wait,
         D=delay,
-        C=cost(v, length, t - start, bool(route) and not v.get("activated")),
+        C=cost(v, billable, t - start, bool(route) and not v.get("activated")),
     )
 
 

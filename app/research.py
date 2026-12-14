@@ -14,6 +14,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from scipy.stats import t as student
 
 from . import geo, routing
+from . import roads as roadmodel
 from .auth import dispatch
 from .economy import PROFILES, validate
 from .metrics import UNITS, compute
@@ -83,7 +84,9 @@ def study(x: Study, u=dispatch):
                     "fare",
                     "support",
                     "municipal",
+                    "surface",
                 )
+                or (k == "surface" and v not in (0, 1))
                 or v < 0
                 or v > 1e8
             ):
@@ -156,6 +159,7 @@ def study(x: Study, u=dispatch):
                     drivers=x.drivers,
                     fleet=template,
                     hash=i["hash"],
+                    closed=list(roadmodel.config(i, {})[3]),
                     network=key,
                     corridor=list(map(str, ids)),
                     params=dict(p, weights=PROFILES[profile]),
@@ -334,7 +338,7 @@ def benchmark(u=dispatch):
     ids = [k for k, r in ss.items() if r["active"] and r["verified"]]
     if len(ids) < 3 or not vs:
         raise H(409, "Нужны три остановки и транспорт")
-    m = geo.matrix(i["network"], i["hash"])
+    m = roadmodel.Matrix(i)
     p = i["params"]
     vs = [
         dict(

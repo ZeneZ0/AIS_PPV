@@ -967,3 +967,6 @@ progress {
     margin-top: auto;
   }
 }
+.paths{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:7px}
+.paths button{display:grid;white-space:normal;text-align:left;justify-content:start;padding:10px;font-size:13px;height:auto}
+.paths button[aria-pressed=true]{outline:2px solid #119783;background:var(--soft)}

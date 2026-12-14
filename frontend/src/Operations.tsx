@@ -39,6 +39,15 @@ function Booking({ s, act, done }: Props & { done: () => void }) {
     [field, F] = useState(0),
     [kind, K] = useState("now");
   const key = useRef(crypto.randomUUID());
+  if (!s.stops || Object.keys(s.stops).length < 2)
+    return (
+      <p role="alert">Недостаточно остановок. Обратитесь к администратору.</p>
+    );
+  const passengers = (s.users ?? []).filter(
+    (u) => u.active && u.role === "passenger",
+  );
+  const missing = s.role === "dispatcher" && passengers.length === 0;
+
   const pick = (k: string) => {
     if (!field) {
       A(k);
@@ -65,12 +74,11 @@ function Booking({ s, act, done }: Props & { done: () => void }) {
         {s.role === "dispatcher" && (
           <label>
             Пассажир
-            <select name="owner">
-              {s.users
-                .filter((u) => u.active)
-                .map((u) => (
-                  <option key={u.login}>{u.login}</option>
-                ))}
+            <select name="owner" required disabled={missing}>
+              {missing && <option value="">Нет активных пассажиров</option>}
+              {passengers.map((u) => (
+                <option key={u.login}>{u.login}</option>
+              ))}
             </select>
           </label>
         )}
@@ -174,7 +182,17 @@ function Booking({ s, act, done }: Props & { done: () => void }) {
             </label>
           </div>
         )}
-        <button className="primary" disabled={!a || !b || a === b}>
+        <button
+          className="primary"
+          disabled={
+            missing ||
+            !a ||
+            !b ||
+            a === b ||
+            !s.stops[a]?.active ||
+            !s.stops[b]?.active
+          }
+        >
           <Plus />
           Создать заявку
         </button>
@@ -186,8 +204,9 @@ function Booking({ s, act, done }: Props & { done: () => void }) {
         </div>
         <MapView s={s} onPick={pick} pair={[a, b]} />
         <small>
-          Нажмите на две остановки. Линия показывает прямой дорожный маршрут
-          между ними.
+          Нажмите на две остановки. Варианты для сравнения. Рекомендация
+          минимизирует расчётные расходы без активации. Назначение выполняется
+          автоматически.
         </small>
       </div>
     </div>

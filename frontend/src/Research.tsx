@@ -145,6 +145,7 @@ function Plan({ s, act, onCreate }: Props & { onCreate: (n: number) => void }) {
             "fare",
             "support",
             "municipal",
+            "surface",
           ].map((k) => [k, +f[k]]),
         );
         let r = await act("experiments", {
