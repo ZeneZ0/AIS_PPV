@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.pytest_cache/
+data/
+node_modules/
+.env
+*.log
+*.osrm*
+.ruff_cache/
+.vite/

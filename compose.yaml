@@ -1,0 +1,60 @@
+name: ais-ppv
+x-runtime: &runtime
+  image: ais-ppv:1
+  build: .
+  environment:
+    DATABASE_URL: postgresql://ppv:${POSTGRES_PASSWORD:?Run setup first}@db:5432/ppv
+    PPV_DEMO: ${PPV_DEMO:-0}
+    ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    DEMO_PASSWORD: ${DEMO_PASSWORD:?Run setup first}
+    PPV_NETWORK: ${PPV_NETWORK:-baley}
+    OSRM_URL: http://osrm:5000
+  volumes:
+    - ./data:/srv/ppv/data
+
+services:
+  db:
+    image: postgis/postgis:16-3.5-alpine
+    environment:
+      POSTGRES_USER: ppv
+      POSTGRES_DB: ppv
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run setup first}
+    volumes:
+      - pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U ppv -d ppv"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+  init:
+    <<: *runtime
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sh","-ec","alembic upgrade head && python -m app.seed"]
+  api:
+    <<: *runtime
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${PPV_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/public')"]
+      interval: 4s
+      timeout: 3s
+      retries: 30
+  worker:
+    <<: *runtime
+    command: ["python","-m","app.worker"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+  osrm:
+    image: osrm/osrm-backend:v5.25.0
+    profiles: ["geo"]
+    volumes:
+      - ./networks/${PPV_NETWORK:-baley}:/source:ro
+    command: ["sh","-ec","cp /source/source.osm /tmp/map.osm && osrm-extract -t 2 -p /opt/car.lua /tmp/map.osm && osrm-contract -t 2 /tmp/map.osrm && exec osrm-routed -t 2 /tmp/map.osrm"]
+volumes:
+  pg:

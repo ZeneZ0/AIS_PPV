@@ -1,0 +1,2 @@
+Linux-6.18.64-x86_64-with-glibc2.41 3.12.14 100 requests p95 nearest rank (ms) 278.244 max 308.714
+5 vehicles, 20 events, 1155 positions, 20 valid plans, 0 validation failures. Median (ms) 28.589 max 139.496

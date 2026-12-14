@@ -1,0 +1,25 @@
+Warning: Discarding unusable type 'waterway.river' (first occurrence for edge '700466247').
+Warning: Discarding unusable type 'waterway.stream' (first occurrence for edge '778402521').
+Warning: PT line 'Автобус 2: Отмахово - Каменка - Рынок' in relation 16948784 seems to be split, only keeping first part.
+Warning: Removed a road without junctions: -317609281.
+Warning: Removed a road without junctions: 317609281.
+Warning: Not joining junctions 1897750478,3237361958 (parallel incoming -317464942#0,-317596694#2).
+Warning: Not joining junctions 2131672718,2636462625 (parallel incoming -258252162#1,214939726#1).
+Warning: Not joining junctions 2527546238,2578566331 (parallel incoming -261410217#0,251671790#3).
+Warning: Not joining junctions 4007033578,671414351 (parallel outgoing -1237363533#1,39366871#0).
+Warning: Ambiguity in turnarounds computation at junction '2670256541'.
+Warning: Minor green from edge '-1237363534#1' to edge '39368428' exceeds 19.44m/s. Maybe a left-turn lane is missing.
+Warning: Minor green from edge '-39368428' to edge '-39368424#9' exceeds 19.44m/s. Maybe a left-turn lane is missing.
+Warning: Speed of straight connection '-202766530#1_0->-1237479109_0' reduced by 5.76 due to turning radius of 49.29 (length=19.57, angle=38.12).
+Warning: Speed of straight connection '-202766531_0->1135652269#0_0' reduced by 12.73 due to turning radius of 27.36 (length=12.86, angle=42.75).
+Warning: Speed of straight connection '-203187594_0->-39368429#1_0' reduced by 7.28 due to turning radius of 57.11 (length=21.34, angle=36.71).
+Warning: Speed of straight connection '214943822#4_0->214939726#0_0' reduced by 7.01 due to turning radius of 12.43 (length=2.16, angle=25.67).
+Warning: Speed of straight connection '873320379#1_0->261410232_0' reduced by 5.99 due to turning radius of 11.34 (length=2.34, angle=27.73).
+Warning: Intersecting left turns at junction 'cluster_2127072291_2127072297' from lane '-938696754#0_0' and lane '-202764961#0_0' (increase junction radius to avoid this).
+Warning: Intersecting left turns at junction 'cluster_2127083481_2127083501' from lane '261410192#4_0' and lane '-1237479115#0_0' (increase junction radius to avoid this).
+Warning: Minor green from edge '-1237363534#1' to edge '39368428' exceeds 19.44m/s. Maybe a left-turn lane is missing.
+Warning: Minor green from edge '-39368428' to edge '-39368424#9' exceeds 19.44m/s. Maybe a left-turn lane is missing.
+Warning: 6 total messages of type: Speed of % connection '%' reduced by % due to turning radius of % (length=%, angle=%).
+Success.
+OSMnx: 14350 1811
+baley 21 441 {'source.osm': '52a83d160e1b9a0f23e6dcb8145df610b22193b21adb91feff143c4ad357fd5b', 'network.net.xml': 'd061b97d4babc6055423ee667e6020234d00f4602b49f80b9d15fdfef2982230', 'matrix.json': 'c4fa74e0c94a6cf427804038b022c7e9c325d45b0e9c2a799b7355e8735386ab', 'stops.json': 'e6aee4c8eef89f95aa6ff00bfe2f3e67025905b56bfa30602c4c67d690ff9256', 'config.json': 'ab9077dfacbb74fa5ab1f4453e2194fc5310e5d51add726bd67f727bd5a678d3', 'roads.json': '8863dcd1aad9a760b7fe7f45b3676544170aa5cce52b0d81dcd849e43bdb3e55'}
